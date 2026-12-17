@@ -1,7 +1,7 @@
 {
   "name": "Book Reader",
   "short_name": "Book Reader",
-  "description": "Reads .mobi ebooks and PDFs. Books stay on your device.",
+  "description": "Reads .epub and .mobi ebooks, comics and PDFs. Books stay on your device.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

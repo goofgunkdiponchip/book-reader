@@ -31,7 +31,7 @@ body{position:fixed;inset:0;background:var(--bg);color:var(--bar-ink);
   font:15px/1.4 -apple-system,system-ui,"Segoe UI",sans-serif;-webkit-text-size-adjust:100%;
   touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 button,select,input{font:inherit;color:inherit}
-svg{display:block}
+.ib svg{display:block}
 
 /* ---- bars (slide away while reading; tap the middle of the page to bring them back) ---- */
 #topsafe{position:fixed;left:0;right:0;top:0;height:var(--st);background:var(--bar);z-index:5}
@@ -100,12 +100,24 @@ body.loading #frame,body.loading #pdfwrap{visibility:hidden}
   background:linear-gradient(90deg,transparent,rgba(0,0,0,.06) 42%,rgba(0,0,0,.13) 50%,rgba(0,0,0,.06) 58%,transparent)}
 #content{height:100%;column-fill:auto;font-family:"Iowan Old Style",Georgia,"Palatino Linotype",serif;font-size:var(--fs);
   line-height:1.55;text-align:justify;-webkit-hyphens:auto;hyphens:auto;overflow-wrap:break-word;orphans:2;widows:2}
-#content p{margin:0 0 .55em}
+/* .mobi books have no styling of their own, so the reader gives them some */
+#content:not(.epub) p{margin:0 0 .55em}
 #content.kf p{margin:0}
-#content h1,#content h2,#content h3,#content h4{line-height:1.25;text-align:center;-webkit-column-break-after:avoid;break-after:avoid}
-#content img{display:block;margin:0 auto;width:auto;height:auto;max-width:100%;max-height:var(--pageH);
+#content:not(.epub) :is(h1,h2,h3,h4){line-height:1.25;text-align:center;-webkit-column-break-after:avoid;break-after:avoid}
+#content:not(.epub) img{display:block;margin:0 auto;width:auto;height:auto;max-width:100%;max-height:var(--pageH);
   -webkit-column-break-inside:avoid;break-inside:avoid}
 #content .pb{-webkit-column-break-before:always;break-before:column;height:0;margin:0;padding:0}
+/* .epub books bring their own styling (#bookcss, filtered and scoped to the book by bookCss). Rules inside :where()
+   give way to it; the rest keep the book inside the page. --k scales a book so its main text matches A− / A+. */
+#content.epub{font-size:calc(var(--fs) * var(--k,1));--bk-u:calc(var(--fs) * var(--k,1) / 16)}
+#content.epub>.br-sec+.br-sec{-webkit-column-break-before:always;break-before:column}
+#content.epub *{max-width:100% !important}
+#content.epub :is(img,svg){max-height:calc(var(--pageH) - 1em) !important;object-fit:contain;-webkit-column-break-inside:avoid;break-inside:avoid}
+:where(#content.epub) img{height:auto}
+:where(#content.epub) .br-solo{display:block;margin-left:auto;margin-right:auto}
+:where(#content.epub) :is(h1,h2,h3,h4,h5,h6){line-height:1.25;-webkit-column-break-after:avoid;break-after:avoid}
+:where(#content.epub) :is(h1,h2,h3,h4,h5,h6):not(:has(img,svg)){-webkit-column-break-inside:avoid;break-inside:avoid}
+:where(#content.epub) pre{white-space:pre-wrap}
 #content a{color:inherit;text-decoration-color:var(--muted)}
 ::highlight(hit){background:#ffd54a;color:#111}
 
@@ -117,7 +129,8 @@ body.ready.mode-pdf #pdfwrap{display:flex}
 #pdfview.two::after{content:"";position:absolute;top:0;bottom:0;left:50%;width:64px;transform:translateX(-50%);pointer-events:none;
   background:linear-gradient(90deg,transparent,rgba(0,0,0,.07) 42%,rgba(0,0,0,.16) 50%,rgba(0,0,0,.07) 58%,transparent)}
 .pg{position:relative;background:#fff}
-.pg canvas{display:block}
+.pg canvas,.pg img{display:block}
+body.no-text #searchBtn,body.no-text #searchRow{display:none !important}   /* picture books have no text to search */
 /* Sepia and Night recolour a PDF's text while it is drawn (see pdfInk); pictures keep their real colours */
 :root[data-theme="sepia"] .pg,:root[data-theme="night"] .pg{background:var(--paper)}
 .hl{position:absolute;background:rgba(255,196,0,.42);border-radius:2px;pointer-events:none}
@@ -125,13 +138,14 @@ body.ready.mode-pdf #pdfwrap{display:flex}
 
 body:not(.ready) .needs-book{display:none !important}
 </style>
+<style id="bookcss"></style>
 </head>
 <body>
 <div id="topsafe"></div>
 <main id="stage">
   <div id="welcome">
     <h1>Book Reader</h1>
-    <p>Open a <b>.mobi</b> ebook or a <b>PDF</b>.</p>
+    <p>Open an <b>.epub</b> or <b>.mobi</b> ebook, or a <b>PDF</b>.</p>
     <button class="btn primary" id="openBtn2">Choose a book…</button>
     <p class="small" id="lastBook" hidden></p>
     <p class="small">If a menu pops up, pick <b>Choose File</b>. Your books stay on this phone; nothing is uploaded.</p>
@@ -181,7 +195,7 @@ function parseMobi(buf) {
   const u16 = o => dv.getUint16(o), u32 = o => dv.getUint32(o);
   const ascii = (o, n) => String.fromCharCode(...b.subarray(o, o + n));
   const type = ascii(60, 8);
-  if (type !== 'BOOKMOBI' && type !== 'TEXtREAd') throw new Error("this doesn't look like a MOBI ebook or a PDF.");
+  if (type !== 'BOOKMOBI' && type !== 'TEXtREAd') throw new Error("this doesn't look like an ebook or a PDF.");
 
   const n = u16(76), offs = [];
   for (let i = 0; i < n; i++) offs.push(u32(78 + i * 8));
@@ -294,16 +308,589 @@ function processHtml(bin) {
 }
 </script>
 
+<script id="epub">
+// EPUB books. An .epub is a zip of web pages (XHTML) plus an OPF file that lists them in reading order (its "spine").
+// loadEpub(buf) gives back one of two kinds of book:
+//   kind 'flow':   the pages joined into one run of <section>s for the column layout, with the book's own styling
+//                  kept where it is safe and scoped to the book so it can't touch the reader (see bookCss)
+//   kind 'images': a comic or picture book, where every page is a single picture; it is shown page by page, like a PDF
+// Pages are cleaned up inside inert documents first, so nothing in a book can run, or load anything from the web.
+// This block is the same in the PC and iPhone versions.
+const loadEpub = (() => {
+const NS = { xhtml: 'http://www.w3.org/1999/xhtml', svg: 'http://www.w3.org/2000/svg', xlink: 'http://www.w3.org/1999/xlink',
+  ops: 'http://www.idpf.org/2007/ops', xml: 'http://www.w3.org/XML/1998/namespace' };
+const damaged = () => new Error('this EPUB looks damaged.');
+
+// ---- the zip
+let canInflate;
+function readZip(buf) {
+  const b = new Uint8Array(buf), dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const u16 = o => dv.getUint16(o, true), u32 = o => dv.getUint32(o, true), u64 = o => u32(o) + u32(o + 4) * 2 ** 32;
+  let end = -1;   // the zip's own list of files sits at the very end
+  for (let i = b.length - 22, stop = Math.max(0, b.length - 65557); i >= stop; i--) if (u32(i) === 0x06054b50) { end = i; break; }
+  if (end < 0) throw damaged();
+  let count = u16(end + 10), at = u32(end + 16);
+  if ((count === 0xFFFF || at === 0xFFFFFFFF) && end >= 20 && u32(end - 20) === 0x07064b50) {   // "zip64", for huge zips
+    const z = u64(end - 12);
+    if (z + 56 <= b.length && u32(z) === 0x06064b50) { count = u64(z + 32); at = u64(z + 48); }
+  }
+  const files = new Map(), folded = new Map(), utf8 = new TextDecoder();
+  for (let i = 0; i < count && at + 46 <= b.length && u32(at) === 0x02014b50; i++) {
+    const nl = u16(at + 28), xl = u16(at + 30), cl = u16(at + 32);
+    const f = { flags: u16(at + 8), method: u16(at + 10), csize: u32(at + 20), usize: u32(at + 24), local: u32(at + 42) };
+    for (let x = at + 46 + nl, xe = x + xl; x + 4 <= xe; x += 4 + u16(x + 2)) {
+      if (u16(x) !== 1) continue;
+      let q = x + 4;
+      if (f.usize === 0xFFFFFFFF) { f.usize = u64(q); q += 8; }
+      if (f.csize === 0xFFFFFFFF) { f.csize = u64(q); q += 8; }
+      if (f.local === 0xFFFFFFFF) f.local = u64(q);
+      break;
+    }
+    const name = utf8.decode(b.subarray(at + 46, at + 46 + nl));
+    files.set(name, f);
+    if (!folded.has(name.toLowerCase())) folded.set(name.toLowerCase(), f);
+    at += 46 + nl + xl + cl;
+  }
+  if (!files.size) throw damaged();
+  // (some books get the capitals in their own file names wrong)
+  const find = name => files.get(name) || folded.get(String(name).toLowerCase());
+  async function bytes(name) {
+    const f = find(name);
+    if (!f) return null;
+    if (f.flags & 1) throw new Error('this EPUB is password-protected.');
+    if (f.local + 30 > b.length || u32(f.local) !== 0x04034b50) throw damaged();
+    const start = f.local + 30 + u16(f.local + 26) + u16(f.local + 28), data = b.subarray(start, start + f.csize);
+    if (f.method === 0) return data;
+    if (f.method !== 8) throw new Error("this EPUB is packed in a way this reader can't unpack.");
+    if (canInflate === undefined) try { new DecompressionStream('deflate-raw'); canInflate = true; } catch { canInflate = false; }
+    if (!canInflate) throw new Error('this browser is too old to open EPUB books. Updating it should fix that.');
+    try {
+      return new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    } catch { throw damaged(); }
+  }
+  return { has: name => !!find(name), bytes, names: [...files.keys()],
+    text: async name => { const u = await bytes(name); return u && decodeText(u); } };
+}
+
+function decodeText(u) {
+  if (u[0] === 0xFF && u[1] === 0xFE || u[0] === 0x3C && u[1] === 0) return new TextDecoder('utf-16le').decode(u);
+  if (u[0] === 0xFE && u[1] === 0xFF || u[0] === 0 && u[1] === 0x3C) return new TextDecoder('utf-16be').decode(u);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(u); } catch {}
+  // not UTF-8 after all: use the encoding the file names, which is nearly always Windows-1252 / ISO-8859-1
+  const head = new TextDecoder('windows-1252').decode(u.subarray(0, 1024));
+  const named = (/encoding\s*=\s*["']([\w.:-]+)/i.exec(head) || /charset\s*=\s*["']?([\w.:-]+)/i.exec(head) || [])[1];
+  try { return new TextDecoder(!named || /^utf-?8$/i.test(named) ? 'windows-1252' : named).decode(u); }
+  catch { return new TextDecoder('windows-1252').decode(u); }
+}
+
+// a link in file `from` -> { path: a file in the zip, frag: the part after # }, or null for a link out to the web
+function zipPath(from, href) {
+  try {
+    const u = new URL(String(href).trim(), 'https://epub.invalid/' + from.split('/').map(encodeURIComponent).join('/'));
+    if (u.origin !== 'https://epub.invalid') return null;
+    const dec = s => { try { return decodeURIComponent(s); } catch { return s; } };
+    return { path: dec(u.pathname.slice(1)), frag: dec(u.hash.slice(1)) };
+  } catch { return null; }
+}
+const key = path => path.toLowerCase();
+
+function mimeOf(path, u, types) {
+  const t = types.get(path);
+  if (t && t.startsWith('image/')) return t;
+  if (u[0] === 0xFF && u[1] === 0xD8) return 'image/jpeg';
+  if (u[0] === 0x89 && u[1] === 0x50) return 'image/png';
+  if (u[0] === 0x47 && u[1] === 0x49) return 'image/gif';
+  if (u[0] === 0x52 && u[1] === 0x49 && u[8] === 0x57 && u[9] === 0x45) return 'image/webp';
+  if (u[0] === 0x42 && u[1] === 0x4D) return 'image/bmp';
+  return /\.svg$/i.test(path) ? 'image/svg+xml' : '';
+}
+
+// ---- reading XML
+const XML_DECL = /^\uFEFF?\s*<\?xml[^>]*\?>/;
+const parser = new DOMParser();
+const failed = d => d.getElementsByTagNameNS('*', 'parsererror').length > 0;
+// the container, OPF and NCX files: XML, or read as HTML (which forgives mistakes) if they're broken
+function parseLoose(text) {
+  const d = parser.parseFromString(text.replace(XML_DECL, ''), 'application/xml');
+  return failed(d) ? parser.parseFromString(text, 'text/html') : d;
+}
+// a page: XHTML, or read as HTML if it's broken
+function parsePage(text) {
+  text = text.replace(XML_DECL, '');
+  let d = parser.parseFromString(text, 'application/xhtml+xml');
+  if (!failed(d) && d.documentElement.namespaceURI === null && d.documentElement.localName === 'html')   // forgot the XHTML namespace
+    d = parser.parseFromString(text.replace(/<html\b/, '<html xmlns="' + NS.xhtml + '"'), 'application/xhtml+xml');
+  const ns = !failed(d) && d.documentElement.namespaceURI;
+  return ns === NS.xhtml || ns === NS.svg ? d : parser.parseFromString(text, 'text/html');
+}
+// elements by tag name, ignoring namespace prefixes and case (so it works on both kinds of parse)
+function tags(root, name) {
+  name = name.toLowerCase();
+  return [...root.getElementsByTagName('*')].filter(e => { const l = e.localName.toLowerCase(); return l === name || l.endsWith(':' + name); });
+}
+const words = e => e ? e.textContent.replace(/\s+/g, ' ').trim() : '';
+
+// ---- the book's own styling
+// Kept: how the text looks (italics, small capitals, centring, indents, spacing, borders, relative sizes).
+// Dropped: colours and backgrounds (they would fight Sepia and Night), fonts other than monospace, positioning,
+// tall fixed heights, columns, and anything that loads a file. Fixed sizes (px, pt, rem…) become multiples of
+// --bk-u, the book's "1px", which follows the A− / A+ text size; ems and percentages stay as they are.
+// Rules are scoped to the pages that use them, and the book's class and id names get a "bk-" prefix.
+const CSS_TEXT = new Set(['font-style', 'font-weight', 'font-variant-caps', 'font-variant-numeric', 'font-variant-position', 'font-size',
+  'font-family', 'text-align', 'text-align-last', 'text-indent', 'text-transform', 'letter-spacing', 'word-spacing', 'white-space',
+  'white-space-collapse', 'text-wrap-mode', 'direction', 'unicode-bidi', 'list-style-type', 'list-style-position', 'quotes']);
+const CSS_ALL = new Set([...CSS_TEXT, 'text-decoration-line', 'text-decoration-style', 'vertical-align', 'line-height', 'content',
+  'counter-reset', 'counter-increment', 'counter-set', 'display', 'float', 'clear', 'visibility', 'object-fit', 'object-position',
+  'width', 'min-width', 'max-width', 'height', 'max-height', 'break-before', 'break-after', 'break-inside',
+  'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+  'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end',
+  'padding-block-start', 'padding-block-end', 'padding-inline-start', 'padding-inline-end',
+  'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
+  'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',
+  'border-collapse', 'border-spacing', 'caption-side', 'empty-cells', 'table-layout',
+  'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray', 'stroke-linecap',
+  'stroke-linejoin', 'stop-color', 'stop-opacity']);
+const LENGTHS = new Set(['font-size', 'text-indent', 'letter-spacing', 'word-spacing', 'vertical-align', 'line-height', 'object-position',
+  'width', 'min-width', 'max-width', 'height', 'max-height', 'border-spacing', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+  'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'margin-block-start', 'margin-block-end', 'margin-inline-start',
+  'margin-inline-end', 'padding-block-start', 'padding-block-end', 'padding-inline-start', 'padding-inline-end']);
+const PX = { px: 1, pt: 4 / 3, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6 };
+const FONT_SIZES = { 'xx-small': 9, 'x-small': 10, small: 13, medium: 16, large: 18, 'x-large': 24, 'xx-large': 32, 'xxx-large': 48 };
+function toUnits(v, remPx) {
+  if (/\d[sld]?v(w|h|i|b|min|max)\b/i.test(v)) return null;   // sizes of the screen mean nothing inside a page
+  return v.replace(/(-?(?:\d+\.?\d*|\.\d+))(px|pt|pc|in|cm|mm|q|rem)\b/gi, (m, n, u) =>
+    'calc(' + +(n * (u.toLowerCase() === 'rem' ? remPx : PX[u.toLowerCase()])).toFixed(3) + ' * var(--bk-u))');
+}
+// o.top: the rule lands on a whole page's <section> (it was for <body> or <html>), so only inherited text styling is kept;
+// o.root: it was for <html>, whose text size only decides the size of a rem
+function keepDecls(style, o) {
+  const allow = o.top ? CSS_TEXT : CSS_ALL, out = [];
+  const floated = /^(left|right|inline-start|inline-end)$/.test(style.getPropertyValue('float'));
+  for (let i = 0; i < style.length; i++) {
+    const p = style[i];
+    if (!allow.has(p) || o.root && p === 'font-size') continue;
+    let v = style.getPropertyValue(p).trim();
+    if (!v || /url\(|expression\(|javascript:|var\(|env\(/i.test(v) && !(/^(fill|stroke)$/.test(p) && /^url\(\s*["']?#/.test(v))) continue;
+    if (p === 'font-family') { if (!/mono|courier|consolas|menlo/i.test(v)) continue; v = 'ui-monospace,Menlo,Consolas,monospace'; }
+    else if (p === 'font-size') { if (FONT_SIZES[v]) v = FONT_SIZES[v] + 'px'; }
+    else if (p === 'line-height') { if (!o.pseudo && !floated) continue; }   // the reader sets the line spacing, except for drop capitals
+    else if (p === 'height') {   // only small pictures in the text keep a fixed height
+      const m = /^([\d.]+)(px|pt|em|ex|rem)$/.exec(v);
+      if (v !== 'auto' && !(m && m[1] * { px: 1, pt: 4 / 3, em: 16, ex: 8, rem: o.remPx }[m[2]] <= 48)) continue;
+    }
+    else if (p === 'content') { if (!o.pseudo) continue; }
+    else if (p.startsWith('break-')) {   // a new page in print is a new column here
+      if (/^(page|always|left|right|recto|verso|column)$/.test(v) && p !== 'break-inside') v = 'column';
+      else if (/^avoid/.test(v)) v = 'avoid';
+      else continue;
+      out.push('-webkit-column-' + p + ':' + (v === 'column' ? 'always' : 'avoid'));
+    }
+    if (LENGTHS.has(p) && !(v = toUnits(v, o.remPx))) continue;
+    out.push(p + ':' + v);
+  }
+  return out.join(';');
+}
+let probe = null;
+function inlineCss(text, top, remPx) {
+  (probe ||= document.createElement('div')).setAttribute('style', text);
+  return keepDecls(probe.style, { top, remPx });
+}
+// the size of a rem, in the book's px: 16, unless the book's <html> rule changes it (as with the web trick "62.5%")
+function remSize(sheets) {
+  let px = 16;
+  const walk = rules => {
+    for (const r of rules) {
+      if (r instanceof CSSMediaRule) { if (matchMedia(r.media.mediaText || 'all').matches) walk(r.cssRules); continue; }
+      if (!(r instanceof CSSStyleRule) || !splitTop(r.selectorText).some(s => /^(html|:root)$/i.test(s))) continue;
+      const v = r.style.getPropertyValue('font-size').trim(), m = /^([\d.]+)(%|px|pt|em|rem)$/.exec(v);
+      if (m) px = m[1] * { '%': 0.16, px: 1, pt: 4 / 3, em: 16, rem: 16 }[m[2]];
+      else if (FONT_SIZES[v]) px = FONT_SIZES[v];
+    }
+  };
+  for (const s of sheets) walk(s.rules);
+  return px > 0 ? px : 16;
+}
+
+function splitTop(s) {   // a selector list, split at its top-level commas
+  const parts = [];
+  let depth = 0, q = '', from = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '\\') { i++; continue; }
+    if (q) { if (c === q) q = ''; continue; }
+    if (c === '"' || c === "'") q = c;
+    else if (c === '(' || c === '[') depth++;
+    else if (c === ')' || c === ']') depth--;
+    else if (c === ',' && !depth) { parts.push(s.slice(from, i)); from = i + 1; }
+  }
+  parts.push(s.slice(from));
+  return parts.map(p => p.trim()).filter(Boolean);
+}
+// .name and #name in a selector -> .bk-name and #bk-name, to match the renamed classes and ids
+function prefixNames(s) {
+  let out = '', q = '', br = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    out += c;
+    if (c === '\\') { out += s[++i] || ''; continue; }
+    if (q) { if (c === q) q = ''; continue; }
+    if (c === '"' || c === "'") q = c;
+    else if (c === '[') br++;
+    else if (c === ']') br--;
+    else if (!br && (c === '.' || c === '#') && /[\w\\\u00a0-\uffff-]/.test(s[i + 1] || '')) out += 'bk-';
+  }
+  return out;
+}
+// A page's <html> and <body> become its <section>, so their rules move onto that. Rules that land on the section
+// itself keep only inherited text styling (see keepDecls): no margins, sizes or page breaks around a whole chapter.
+function scopeRule(selectorText, scope) {
+  const inner = [], top = [], root = [];
+  for (let s of splitTop(prefixNames(selectorText))) {
+    let m = /^(?:html|:root)(?![\w-])[^\s>+~]*\s*(?:>\s*)?/i.exec(s);
+    if (m) s = s.slice(m[0].length);
+    if (!s) { root.push(scope); continue; }
+    m = /^body(?![\w-])([^\s>+~]*)/i.exec(s);
+    if (m) { const rest = s.slice(m[0].length); (rest.trim() ? inner : top).push(scope + m[1] + rest); }
+    else if (!/^[>+~]/.test(s)) inner.push(scope + ' ' + s);
+  }
+  return { inner, top, root };
+}
+function parseCss(text) {
+  text = text.replace(/@import[^;]*;/gi, '');
+  try { const s = new CSSStyleSheet(); s.replaceSync(text); return s.cssRules; } catch {}
+  const d = document.implementation.createHTMLDocument(''), st = d.createElement('style');
+  st.textContent = text; d.head.append(st);
+  return st.sheet ? st.sheet.cssRules : [];
+}
+function bookCss(sheets, remPx) {
+  const out = [], ns = new Map();
+  const walk = (rules, scope) => {
+    for (const r of rules) {
+      if (r instanceof CSSStyleRule) {
+        const pseudo = /::?(before|after|first-letter|first-line|marker)\b/i.test(r.selectorText), sel = scopeRule(r.selectorText, scope);
+        for (const [list, o] of [[sel.inner, {}], [sel.top, { top: true }], [sel.root, { top: true, root: true }]]) {
+          const d = list.length && keepDecls(r.style, { ...o, pseudo, remPx });
+          if (d) out.push(list.join(',') + '{' + d + '}');
+        }
+      } else if (r instanceof CSSMediaRule) { if (matchMedia(r.media.mediaText || 'all').matches) walk(r.cssRules, scope); }
+      else if (window.CSSSupportsRule && r instanceof CSSSupportsRule) { if (CSS.supports(r.conditionText)) walk(r.cssRules, scope); }
+      else if (window.CSSLayerBlockRule && r instanceof CSSLayerBlockRule) walk(r.cssRules, scope);
+      else if (r instanceof CSSNamespaceRule) { if (r.prefix && !ns.has(r.prefix)) ns.set(r.prefix, r.namespaceURI); }
+    }
+  };
+  for (const { rules, scope } of sheets) walk(rules, scope);
+  return [...ns].map(([p, u]) => '@namespace ' + p + ' ' + JSON.stringify(u) + ';\n').join('') + out.join('\n');
+}
+
+// ---- pages
+const DROP_TAGS = new Set(['script', 'style', 'link', 'meta', 'base', 'title', 'head', 'iframe', 'frame', 'frameset', 'object', 'embed',
+  'applet', 'param', 'form', 'input', 'button', 'textarea', 'select', 'datalist', 'output', 'audio', 'video', 'source', 'track', 'canvas',
+  'noscript', 'template', 'dialog', 'map', 'area', 'portal', 'set', 'animate', 'animatemotion', 'animatetransform', 'discard']);
+const DROP_ATTRS = new Set(['srcset', 'sizes', 'usemap', 'ismap', 'loading', 'decoding', 'background', 'bgcolor', 'text', 'link', 'vlink',
+  'alink', 'face', 'contenteditable', 'tabindex', 'accesskey', 'autofocus', 'draggable', 'ping', 'target', 'rel', 'name', 'xml:base',
+  'crossorigin']);
+const INLINE = new Set(['a', 'span', 'em', 'i', 'b', 'strong', 'u', 's', 'small', 'big', 'sup', 'sub', 'font', 'abbr', 'cite', 'q',
+  'mark', 'ins', 'del', 'label', 'bdi', 'bdo', 'dfn', 'kbd', 'code', 'samp', 'var', 'tt', 'nobr']);
+
+function imageRef(zip, from, e) {
+  const v = (e.localName.toLowerCase() === 'img' ? e.getAttribute('src') : e.getAttributeNS(NS.xlink, 'href') || e.getAttribute('href')) || '';
+  if (/^\s*data:image\/(png|jpe?g|gif|webp|bmp|svg\+xml)[;,]/i.test(v)) return v.trim();
+  const at = v.trim() && zipPath(from, v);
+  return at && zip.has(at.path) ? at.path : null;
+}
+
+// parse a page, note its stylesheets, take out anything unsafe, and see what's on it
+function readPage(zip, path, text) {
+  const doc = parsePage(text), top = doc.documentElement, svgPage = top.namespaceURI === NS.svg;
+  const body = svgPage ? top : doc.body || tags(doc, 'body')[0] || top;
+  const sheets = [];
+  if (!svgPage) for (const e of doc.querySelectorAll('link, style')) {
+    const media = e.getAttribute('media');
+    if (media && !matchMedia(media).matches) continue;   // Kindle-only or print-only styling
+    const rel = e.getAttribute('rel') || '';
+    if (e.localName.toLowerCase() === 'style') sheets.push({ text: e.textContent });
+    else if (/(^|\s)stylesheet(\s|$)/i.test(rel) && !/alternate/i.test(rel)) {
+      const at = zipPath(path, e.getAttribute('href') || '');
+      if (at && zip.has(at.path)) sheets.push({ path: at.path });
+    }
+  }
+  for (const e of [...body.getElementsByTagName('*')]) if (DROP_TAGS.has(e.localName.toLowerCase())) e.remove();
+  const images = new Set();
+  for (const e of body.getElementsByTagName('*')) {
+    const ln = e.localName.toLowerCase();
+    if (ln === 'img' || ln === 'image') { const r = imageRef(zip, path, e); if (r) images.add(r); }
+  }
+  return { path, doc, body, svgPage, sheets, images, textLen: body.textContent.replace(/\s+/g, '').length };
+}
+
+// turn a page into a <section> for the flow: rename ids and classes, filter styles, note links and pictures to fill in later
+function convertPage(page, n, ctx) {
+  const { doc, body, path, svgPage } = page;
+  // an <svg> around a single picture (usual for covers) becomes a plain picture
+  for (const s of [...body.getElementsByTagNameNS(NS.svg, 'svg')]) {
+    const kids = [...s.getElementsByTagName('*')], pics = kids.filter(k => k.localName === 'image');
+    if (s === body || pics.length !== 1 || kids.some(k => !/^(image|title|desc|metadata)$/.test(k.localName))) continue;
+    const img = doc.createElementNS(NS.xhtml, 'img');
+    img.setAttribute('src', pics[0].getAttributeNS(NS.xlink, 'href') || pics[0].getAttribute('href') || '');
+    img.setAttribute('alt', '');
+    if (s.hasAttribute('class')) img.setAttribute('class', s.getAttribute('class'));
+    s.replaceWith(img);
+  }
+  const els = [...body.getElementsByTagName('*')];
+  if (svgPage) els.unshift(body);
+  // ids get a prefix too, so they can't clash with the reader's own, or with another page's
+  const ids = new Map();
+  for (const e of [svgPage ? null : body, ...els]) {
+    const raw = e && (e.getAttribute('id') || (e.localName.toLowerCase() === 'a' && e.getAttribute('name')));
+    if (!raw) continue;
+    if (ids.has(raw)) { e.removeAttribute('id'); continue; }
+    let id = 'bk-' + raw;
+    if (ctx.used.has(id)) id = 'bk~' + n + '-' + raw;
+    ctx.used.add(id); ids.set(raw, id); ctx.ids.set(key(path) + '#' + raw, id);
+    e.setAttribute('id', id);
+  }
+  const prefixed = c => c.trim().split(/\s+/).filter(Boolean).map(c => 'bk-' + c);
+  const refs = v => v.replace(/url\(\s*(['"]?)([^'")]*)\1\s*\)/gi, (m, q, r) => r[0] === '#' ? 'url(#' + (ids.get(r.slice(1)) || r.slice(1)) + ')' : 'none');
+  for (const e of els) {
+    const ln = e.localName.toLowerCase(), svg = e.namespaceURI === NS.svg;
+    for (const a of [...e.attributes]) {
+      const nm = a.name.toLowerCase();
+      if (nm.startsWith('on') || DROP_ATTRS.has(nm) || (nm === 'color' || nm === 'size') && !svg) e.removeAttributeNode(a);
+      else if (/url\(/i.test(a.value) && nm !== 'style') a.value = refs(a.value);
+    }
+    if (e.hasAttribute('class')) e.setAttribute('class', prefixed(e.getAttribute('class')).join(' '));
+    if (e.hasAttribute('style')) {
+      const s = svg ? refs(e.getAttribute('style')) : inlineCss(e.getAttribute('style'), false, ctx.remPx);
+      if (s) e.setAttribute('style', s); else e.removeAttribute('style');
+    }
+    if (ln === 'a') {
+      const href = (e.getAttribute('href') ?? e.getAttributeNS(NS.xlink, 'href') ?? '').trim();
+      e.removeAttribute('href'); e.removeAttributeNS(NS.xlink, 'href');
+      if (/^(https?|mailto):/i.test(href)) { e.setAttribute('href', href); e.setAttribute('target', '_blank'); e.setAttribute('rel', 'noopener noreferrer'); }
+      else if (href) { const at = zipPath(path, href); if (at) ctx.links.push({ e, at }); }
+    } else if (ln === 'img' || svg && (ln === 'image' || ln === 'feimage')) {
+      const ref = imageRef(ctx.zip, path, e);
+      e.removeAttribute('src'); e.removeAttribute('href'); e.removeAttributeNS(NS.xlink, 'href');
+      if (ref) ctx.imgs.push({ e, ref, svg }); else e.remove();
+    } else if (svg) {   // other SVG references (<use>, gradients, text on a path) may only point within the page
+      for (const nsu of [null, NS.xlink]) {
+        const v = (e.getAttributeNS(nsu, 'href') || '').trim();
+        if (!e.hasAttributeNS(nsu, 'href')) continue;
+        if (v[0] === '#') e.setAttributeNS(nsu, nsu ? 'xlink:href' : 'href', '#' + (ids.get(v.slice(1)) || v.slice(1)));
+        else e.removeAttributeNS(nsu, 'href');
+      }
+    }
+  }
+  // a picture with no text beside it gets centred on its own line
+  for (const img of body.getElementsByTagName('img')) {
+    let b = img.parentElement;
+    while (b && b !== body && INLINE.has(b.localName.toLowerCase())) b = b.parentElement;
+    if (b && !b.textContent.trim() && b.getElementsByTagName('img').length === 1) img.classList.add('br-solo');
+  }
+  const sec = doc.createElementNS(NS.xhtml, 'section'), top = doc.documentElement;
+  sec.setAttribute('class', ['br-sec', ...page.scopes, ...(svgPage ? [] : prefixed(body.getAttribute('class') || ''))].join(' '));
+  sec.setAttribute('id', (!svgPage && body.getAttribute('id')) || 'bk~d' + n);
+  ctx.starts.set(key(path), sec.getAttribute('id'));
+  const lang = [body, top].map(x => x.getAttribute('lang') || x.getAttributeNS(NS.xml, 'lang')).find(Boolean);
+  if (lang) sec.setAttribute('lang', lang);
+  const dir = [body, top].map(x => x.getAttribute('dir')).find(Boolean);
+  if (dir) sec.setAttribute('dir', dir);
+  const st = !svgPage && body.getAttribute('style') && inlineCss(body.getAttribute('style'), true, ctx.remPx);
+  if (st) sec.setAttribute('style', st);
+  if (svgPage) sec.append(body); else sec.append(...body.childNodes);
+  return sec;
+}
+
+// ---- contents
+function navToc(doc, from) {
+  const navs = tags(doc, 'nav');
+  const nav = navs.find(n => /(^|\s)toc(\s|$)/.test(n.getAttributeNS(NS.ops, 'type') || n.getAttribute('epub:type') || '')) || navs[0];
+  const out = [];
+  const walk = (list, depth) => {
+    for (const li of list.children) {
+      if (li.localName.toLowerCase() !== 'li') continue;
+      const kids = [...li.children], a = kids.find(k => /^(a|span)$/i.test(k.localName)), sub = kids.find(k => /^[ou]l$/i.test(k.localName));
+      const href = a && a.localName.toLowerCase() === 'a' && a.getAttribute('href');
+      if (words(a)) out.push({ label: words(a), depth, at: href ? zipPath(from, href) : null });
+      if (sub) walk(sub, depth + 1);
+    }
+  };
+  const list = nav && tags(nav, 'ol').concat(tags(nav, 'ul'))[0];
+  if (list) walk(list, 0);
+  return out;
+}
+function ncxToc(doc, from) {
+  const out = [];
+  const walk = (parent, depth) => {
+    for (const p of parent.children) {
+      if (!/navpoint$/i.test(p.localName)) continue;
+      const label = words(tags(p, 'text')[0]), c = [...p.children].find(k => /content$/i.test(k.localName));
+      const src = c && c.getAttribute('src');
+      if (label) out.push({ label, depth, at: src ? zipPath(from, src) : null });
+      walk(p, depth + 1);
+    }
+  };
+  const map = tags(doc, 'navMap')[0];
+  if (map) walk(map, 0);
+  return out;
+}
+async function readToc(zip, items, spine) {
+  const nav = [...items.values()].find(it => /(^|\s)nav(\s|$)/.test(it.props));
+  const navText = nav && await zip.text(nav.path).catch(() => null);
+  const list = navText ? navToc(parsePage(navText), nav.path) : [];
+  if (list.length) return list;
+  const ncx = items.get(spine.getAttribute('toc')) || [...items.values()].find(it => it.type === 'application/x-dtbncx+xml');
+  const ncxText = ncx && await zip.text(ncx.path).catch(() => null);
+  return ncxText ? ncxToc(parseLoose(ncxText), ncx.path) : [];
+}
+// a heading with no link of its own points where its first sub-entry does
+function tocTarget(toc, i) {
+  for (let j = i; j < toc.length && (j === i || toc[j].depth > toc[i].depth); j++) if (toc[j].at) return toc[j].at;
+  return null;
+}
+
+// ---- the two kinds of book
+function pictureBook(zip, pages, toc, types, title, lang) {
+  // every file gets a page number for the contents to point at (an empty file counts as the page after it)
+  const num = new Map(), refs = [];
+  for (const p of pages) if (p.images.size) { refs.push([...p.images][0]); num.set(key(p.path), refs.length); }
+  for (let i = pages.length - 1, next = refs.length; i >= 0; i--) {
+    const v = num.get(key(pages[i].path));
+    if (v) next = v; else num.set(key(pages[i].path), next);
+  }
+  // pictures are unpacked when their page is shown; only the 40 most recently used stay unpacked (a big comic won't fit in a phone's memory)
+  const made = new Map();
+  const url = i => {
+    const ref = refs[i];
+    if (ref.startsWith('data:')) return Promise.resolve(ref);
+    let u = made.get(ref);
+    if (u) made.delete(ref);   // (and back in at the end: the Map keeps the most recently used last)
+    else u = zip.bytes(ref).then(b => URL.createObjectURL(new Blob([b], { type: mimeOf(ref, b, types) })));
+    made.set(ref, u);
+    while (made.size > 40) {
+      const [k, old] = made.entries().next().value;
+      made.delete(k); old.then(x => URL.revokeObjectURL(x), () => {});
+    }
+    return u;
+  };
+  const contents = [];
+  toc.forEach((t, i) => { const at = tocTarget(toc, i), p = at && num.get(key(at.path)); if (p) contents.push({ label: t.label, depth: t.depth, page: p }); });
+  return { kind: 'images', title, lang, pages: refs.length, url, toc: contents,
+    revoke() { for (const m of made.values()) m.then(u => URL.revokeObjectURL(u), () => {}); made.clear(); } };
+}
+
+async function flowBook(zip, pages, toc, types, title, lang) {
+  const ctx = { zip, ids: new Map(), used: new Set(), starts: new Map(), links: [], imgs: [], remPx: 16 };
+  const sheetScope = new Map(), sheets = [];
+  for (const p of pages) {
+    if (p.picture) {   // a picture listed as a page of its own
+      const d = document.implementation.createHTMLDocument('');
+      p.doc = d; p.body = d.body; p.sheets = []; p.svgPage = false;
+      d.body.innerHTML = '<img alt="">';
+      d.body.firstChild.setAttribute('src', '/' + p.path.split('/').map(encodeURIComponent).join('/'));
+    }
+    p.scopes = p.sheets.map(s => {
+      const k = s.path ? 'file:' + s.path : 'text:' + s.text;   // a stylesheet shared by many pages is only read once
+      if (!sheetScope.has(k)) { sheetScope.set(k, 'br-ss' + sheets.length); sheets.push({ ...s, scope: '.br-ss' + sheets.length }); }
+      return sheetScope.get(k);
+    });
+  }
+  for (const s of sheets) s.rules = parseCss(s.text != null ? s.text : (await zip.text(s.path).catch(() => '')) || '');
+  ctx.remPx = remSize(sheets);
+  const sections = pages.map((p, n) => convertPage(p, n, ctx));
+  for (const { e, at } of ctx.links) {
+    const id = (at.frag && ctx.ids.get(key(at.path) + '#' + at.frag)) || ctx.starts.get(key(at.path));
+    if (id) e.setAttribute('href', '#' + id);
+  }
+  const made = new Map(), urls = [];
+  await Promise.all([...new Set(ctx.imgs.map(x => x.ref))].map(async ref => {
+    if (ref.startsWith('data:')) { made.set(ref, ref); return; }
+    const u = await zip.bytes(ref).catch(() => null);
+    if (!u) return;
+    const url = URL.createObjectURL(new Blob([u], { type: mimeOf(ref, u, types) }));
+    urls.push(url); made.set(ref, url);
+  }));
+  for (const { e, ref, svg } of ctx.imgs) {
+    const url = made.get(ref);
+    if (!url) e.remove();
+    else if (svg) e.setAttributeNS(NS.xlink, 'xlink:href', url);
+    else e.setAttribute('src', url);
+  }
+  const css = bookCss(sheets, ctx.remPx);
+  const contents = [];
+  toc.forEach((t, i) => {
+    const at = tocTarget(toc, i);
+    const id = at && ((at.frag && ctx.ids.get(key(at.path) + '#' + at.frag)) || ctx.starts.get(key(at.path)));
+    if (id) contents.push({ label: t.label, depth: t.depth, id });
+  });
+  return { kind: 'flow', title, lang, sections, css, toc: contents, urls };
+}
+
+async function loadEpub(buf) {
+  const zip = readZip(buf);
+  const container = await zip.text('META-INF/container.xml');
+  if (container == null) throw new Error("this doesn't look like an EPUB ebook.");
+  const opfPath = tags(parseLoose(container), 'rootfile').map(e => e.getAttribute('full-path')).find(p => p && zip.has(p))
+    || zip.names.find(n => /\.opf$/i.test(n));
+  if (!opfPath) throw damaged();
+
+  // Locked books: anything encrypted apart from fonts (fonts are only lightly scrambled, and this reader doesn't use them)
+  const enc = await zip.text('META-INF/encryption.xml');
+  if (enc) for (const d of tags(parseLoose(enc), 'EncryptedData')) {
+    const alg = (tags(d, 'EncryptionMethod')[0] || d).getAttribute('Algorithm') || '';
+    const uri = (tags(d, 'CipherReference')[0] || d).getAttribute('URI') || '';
+    if (!/^http:\/\/(www\.idpf\.org\/2008\/embedding|ns\.adobe\.com\/pdf\/enc#RC)$/.test(alg) && !/\.(otf|ttf|woff2?)$/i.test(uri))
+      throw new Error('this book is DRM-locked, so only the app it came from can open it.');
+  }
+
+  const opf = parseLoose(await zip.text(opfPath));
+  const items = new Map(), types = new Map();
+  for (const it of tags(opf, 'item')) {
+    const at = zipPath(opfPath, it.getAttribute('href') || '');
+    if (!at) continue;
+    const item = { path: at.path, type: (it.getAttribute('media-type') || '').toLowerCase(), props: it.getAttribute('properties') || '' };
+    items.set(it.getAttribute('id'), item);
+    types.set(at.path, item.type);
+  }
+  const spine = tags(opf, 'spine')[0];
+  if (!spine) throw damaged();
+  const refs = tags(spine, 'itemref').map(r => ({ item: items.get(r.getAttribute('idref')), linear: r.getAttribute('linear') !== 'no' }))
+    .filter(r => r.item);
+  // pages marked linear="no" (notes, answers…) go after the book, apart from any before the first real page (usually the cover)
+  const first = refs.findIndex(r => r.linear);
+  const order = first < 0 ? refs : [...refs.slice(0, first), ...refs.slice(first).filter(r => r.linear), ...refs.slice(first).filter(r => !r.linear)];
+  const seen = new Set();
+  const wanted = order.map(r => r.item).filter(it => !seen.has(key(it.path)) && seen.add(key(it.path)) && zip.has(it.path));
+  const texts = await Promise.all(wanted.map(it => it.type.startsWith('image/') ? null : zip.text(it.path)));
+  const pages = wanted.map((it, i) => it.type.startsWith('image/')
+    ? { path: it.path, images: new Set([it.path]), textLen: 0, picture: true }
+    : readPage(zip, it.path, texts[i]));
+  const shown = pages.filter(p => p.images.size || p.textLen);
+  if (!shown.length) throw new Error('this EPUB has no pages in it.');
+
+  const meta = name => words(tags(opf, name)[0]);
+  const title = meta('title'), lang = meta('language');
+  const toc = await readToc(zip, items, spine);
+  // a comic or picture book: every page is one picture and (next to) no text
+  if (shown.length >= 2 && shown.every(p => p.images.size === 1 && p.textLen <= 2)) return pictureBook(zip, pages, toc, types, title, lang);
+  return flowBook(zip, pages, toc, types, title, lang);
+}
+return loadEpub;
+})();
+</script>
+
 <script>
 (() => {
 'use strict';
 const $ = id => document.getElementById(id);
 const el = {};
 for (const id of ['openBtn','openBtn2','file','title','toc','tocBtn','searchBtn','searchRow','search','hitinfo','hitPrev','hitNext','searchDone',
-  'smaller','bigger','theme','stage','err','frame','box','view','content','pdfwrap','pdfview','slider','pageno','mini','runhead','lastBook','installTip']) el[id] = $(id);
+  'smaller','bigger','theme','stage','err','frame','box','view','content','pdfwrap','pdfview','slider','pageno','mini','runhead','lastBook','installTip',
+  'bookcss']) el[id] = $(id);
 const root = document.documentElement, body = document.body;
+// mode 'mobi': text that flows into pages (.mobi and most .epub books). 'pdf': fixed pages (PDFs, and picture-book EPUBs, in P.book).
 const S = { mode: 'mobi', cols: 1, colW: 300, gap: 40, step: 340, pages: 1, spreads: 1, spread: 0, ready: false, key: '', title: '', w: 0, h: 0 };
-const P = { doc: null, n: 0, aspect: 0.75, cols: 1, pageW: 0, pageH: 0, zoom: 1, cache: new Map(), token: 0, showing: null,
+const P = { doc: null, book: null, n: 0, aspect: 0.75, cols: 1, pageW: 0, pageH: 0, zoom: 1, cache: new Map(), token: 0, showing: null,
   text: null, textBuilding: null, hit: null, dests: [], afterSwap: null };
 const ZOOM_MAX = 4, ZOOM_STEPS = [1, 1.25, 1.5, 2, 2.5, 3, 4];
 const MAX_CANVAS_PX = 10e6;   // iPhones refuse canvases much past 16M pixels, and run out of canvas memory long before a desktop would
@@ -347,13 +934,22 @@ function resetBook() {
   S.ready = false;
   clearHits(); el.search.value = '';
   if (P.doc) P.doc.destroy().catch(() => {});
-  Object.assign(P, { doc: null, n: 0, text: null, textBuilding: null, hit: null, dests: [], showing: null, afterSwap: null, zoom: 1 });
+  if (P.book) P.book.revoke();
+  Object.assign(P, { doc: null, book: null, n: 0, text: null, textBuilding: null, hit: null, dests: [], showing: null, afterSwap: null, zoom: 1 });
   dropCache(); P.token++;
   for (const d of el.pdfview.children) freeDiv(d);
   el.pdfview.replaceChildren(); el.pdfview.style.transform = '';
   urls.forEach(u => URL.revokeObjectURL(u)); urls = [];
   el.content.replaceChildren(); textIdx = []; fullText = ''; anchors = [];
+  el.content.classList.remove('epub'); el.content.removeAttribute('lang'); el.content.style.removeProperty('--k');
+  el.bookcss.textContent = '';
+  body.classList.remove('no-text');
   el.toc.length = 1;
+}
+// one line in the Contents menu
+function addToc(label, value, depth = 0, max = 70) {
+  label = '\u2003'.repeat(depth) + label;
+  el.toc.add(new Option(label.length > max ? label.slice(0, max - 3) + '…' : label, value));
 }
 
 // ---- shared paging
@@ -443,11 +1039,12 @@ function anchorAt(s) {
 }
 
 // an empty link target sits between blocks; jump to the first real text or picture after it
+const isPicture = n => n.tagName === 'IMG' || n.localName === 'svg';
 function targetOf(node) {
   if (node.textContent.trim()) return node;
   const w = document.createTreeWalker(el.content, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   w.currentNode = node;
-  for (let n = w.nextNode(); n; n = w.nextNode()) if (n.nodeType === 3 ? /\S/.test(n.data) : n.tagName === 'IMG') return n;
+  for (let n = w.nextNode(); n; n = w.nextNode()) if (n.nodeType === 3 ? /\S/.test(n.data) : isPicture(n)) return n;
   return node;
 }
 function jumpToId(id) { const t = document.getElementById(id); if (t && el.content.contains(t)) go(spreadOf(targetOf(t))); }
@@ -481,30 +1078,50 @@ async function render(book, fallbackName) {
   }
   for (const a of doc.querySelectorAll('a[href]')) if (!a.getAttribute('href').startsWith('#')) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
 
-  endmark = document.createElement('div');
+  // contents menu from the book's own table-of-contents links
+  const toc = [], seen = new Set();
+  for (const a of doc.body.querySelectorAll('a[href^="#fp"]')) {
+    const id = a.getAttribute('href').slice(1), label = a.textContent.replace(/\s+/g, ' ').trim();
+    if (!label || seen.has(id) || !doc.getElementById(id)) continue;
+    seen.add(id);
+    toc.push({ label, id, max: 60 });
+  }
   el.content.classList.toggle('kf', kf);
-  el.content.replaceChildren(...doc.body.childNodes, endmark);
-  await Promise.all([...el.content.querySelectorAll('img')].map(i => i.decode().catch(() => {})));
+  await showFlow([...doc.body.childNodes], { title: book.title || fallbackName, toc, selfTest: book.selfTest, decode: true });
+}
+
+// an .epub whose text flows into pages (see loadEpub)
+async function renderEpub(book, fallbackName) {
+  resetBook(); setMode('mobi');
+  body.classList.add('ready', 'loading');
+  urls.push(...book.urls);
+  el.bookcss.textContent = book.css;
+  el.content.classList.add('epub');
+  el.content.lang = book.lang || 'en';   // hyphenation needs to know the language
+  await showFlow(book.sections, { title: book.title || fallbackName, toc: book.toc });
+}
+
+// for both kinds of flowing book: put it on the page, index it, and open it at the saved place
+async function showFlow(nodes, { title, toc, selfTest = false, decode = false }) {
+  endmark = document.createElement('div');
+  el.content.replaceChildren(...nodes, endmark);
+  const imgs = [...el.content.querySelectorAll('img')];
+  // (decode() unpacks every picture at once: fine for a .mobi book's small pictures, too much for an illustrated .epub)
+  if (decode) await Promise.all(imgs.map(i => i.decode().catch(() => {})));
+  else await loaded(imgs);
+  if (el.content.classList.contains('epub')) fitTextSize();
 
   // search index (text nodes) + position anchors (text with letters, and pictures)
   const w = document.createTreeWalker(el.content, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   for (let n = w.nextNode(); n; n = w.nextNode()) {
     if (n.nodeType === 3) { textIdx.push({ n, s: fullText.length }); fullText += n.data; if (/\S/.test(n.data)) anchors.push(n); }
-    else if (n.tagName === 'IMG') anchors.push(n);
+    else if (isPicture(n)) anchors.push(n);
   }
+  for (const t of toc) if (!(t.depth > 2) && el.toc.length <= 500) addToc(t.label, t.id, t.depth, t.max);
+  el.tocBtn.hidden = el.toc.length <= 1;
 
-  // contents menu from the book's own table-of-contents links
-  const seen = new Set();
-  for (const a of el.content.querySelectorAll('a[href^="#fp"]')) {
-    const id = a.getAttribute('href').slice(1), label = a.textContent.replace(/\s+/g, ' ').trim();
-    if (!label || seen.has(id) || !document.getElementById(id)) continue;
-    seen.add(id);
-    el.toc.add(new Option(label.length > 60 ? label.slice(0, 57) + '…' : label, id));
-  }
-  el.tocBtn.hidden = seen.size === 0;
-
-  setTitle(book.title || fallbackName || 'Untitled');
-  S.key = book.selfTest ? '' : 'br:pos:' + S.title + ':' + fullText.length;
+  setTitle(title || 'Untitled');
+  S.key = selfTest ? '' : 'br:pos:' + S.title + ':' + fullText.length;
 
   geometry(); measure();
   S.ready = true;
@@ -512,6 +1129,30 @@ async function render(book, fallbackName) {
   go(saved && anchors[saved.a] ? spreadOf(anchors[saved.a]) : 0, false);
   body.classList.remove('loading');
   setChrome(true);
+}
+// wait for the pictures to arrive (their sizes shape the pages), without unpacking them all
+function loaded(imgs) {
+  const all = Promise.all(imgs.map(i => i.complete ? 0 : new Promise(r => {
+    i.addEventListener('load', r, { once: true }); i.addEventListener('error', r, { once: true });
+  })));
+  return Promise.race([all, new Promise(r => setTimeout(r, 15000))]);
+}
+// An .epub sets its own text sizes. Scale the whole book so the size most of its text comes out at is the one picked with A− / A+.
+function fitTextSize() {
+  const tally = new Map(), sizeOf = new Map();
+  const w = document.createTreeWalker(el.content, NodeFilter.SHOW_TEXT);
+  let total = 0;
+  for (let n = w.nextNode(); n && total < 300000; n = w.nextNode()) {
+    const len = n.data.replace(/\s+/g, '').length, p = n.parentElement;
+    if (!len || !p) continue;
+    let s = sizeOf.get(p);
+    if (s === undefined) sizeOf.set(p, s = Math.round(parseFloat(getComputedStyle(p).fontSize) * 4) / 4);
+    if (s > 0) { tally.set(s, (tally.get(s) || 0) + len); total += len; }
+  }
+  let best = 0, most = 0;
+  for (const [s, n] of tally) if (n > most) { best = s; most = n; }
+  const k = best ? clamp(prefs.fs / best, 0.5, 2) : 1;
+  if (Math.abs(k - 1) > 0.02) el.content.style.setProperty('--k', String(+k.toFixed(4)));
 }
 function setTitle(t) {
   S.title = t;
@@ -660,6 +1301,42 @@ async function openPdf(buf, name) {
   setChrome(true);
 }
 
+// ================= picture books (an .epub where every page is one picture), shown like PDF pages =================
+async function openPictureBook(book, name) {
+  resetBook(); setMode('pdf');
+  body.classList.add('ready', 'loading', 'no-text');
+  P.book = book; P.n = book.pages; P.zoom = 1;
+  const first = await loadImg(await book.url(0));
+  P.aspect = first.naturalWidth / first.naturalHeight || 0.75;
+  setTitle(book.title || name);
+  S.key = 'br:pics:' + S.title + ':' + P.n;
+  for (const t of book.toc) if (t.depth <= 2 && P.dests.length < 500) { P.dests.push(t.page); addToc(t.label, 'o' + (P.dests.length - 1), t.depth); }
+  el.tocBtn.hidden = !P.dests.length;
+  pdfGeometry();
+  S.ready = true;
+  const saved = store.get(S.key, null);
+  go(saved && saved.p ? pdfSpreadOf(clamp(saved.p, 1, P.n)) : 0, false);
+  await P.showing;
+  body.classList.remove('loading');
+  setChrome(true);
+}
+async function picturePage(book, num, pageW, pageH) {
+  const img = await loadImg(await book.url(num - 1));
+  const w = img.naturalWidth || 1, h = img.naturalHeight || 1, scale = Math.min(pageW / w, pageH / h);
+  img.style.width = Math.floor(w * scale) + 'px'; img.style.height = Math.floor(h * scale) + 'px';
+  img.alt = ''; img.draggable = false;
+  const div = document.createElement('div');
+  div.className = 'pg'; div.append(img);
+  div._vp = { width: w * scale, height: h * scale, scale }; div._num = num; div._cached = true;
+  return div;
+}
+async function loadImg(src) {
+  const img = new Image();
+  img.src = src;
+  try { await img.decode(); } catch { throw new Error("one of this book's pictures is damaged."); }
+  return img;
+}
+
 // Two-page view (big screens only) shows the cover alone, then 2–3, 4–5… like a printed book.
 function pdfPagesOf(s) {
   if (P.cols === 1) return [s + 1];
@@ -682,16 +1359,20 @@ function pdfGeometry() {
 }
 
 // Free a page's pixels straight away; iPhones are slow to give canvas memory back on their own.
-function freeDiv(div) { const c = div && div.querySelector && div.querySelector('canvas'); if (c) { c.width = 0; c.height = 0; } }
+function freeDiv(div) {
+  const c = div && div.querySelector && div.querySelector('canvas, img');
+  if (c && c.tagName === 'IMG') c.removeAttribute('src');
+  else if (c) { c.width = 0; c.height = 0; }
+}
 function dropJob(job) { job.then(div => { div._cached = false; if (!div.isConnected) freeDiv(div); }, () => {}); }
 function dropCache() { for (const j of P.cache.values()) dropJob(j); P.cache.clear(); }
 
 function pdfPage(num) {
-  const key = num + ':' + P.pageH + ':' + prefs.theme;
+  const key = num + ':' + P.pageH + ':' + (P.book ? '' : prefs.theme);
   let job = P.cache.get(key);
   if (!job) {
-    const doc = P.doc, pageW = P.pageW, pageH = P.pageH, ink = pdfInk();
-    job = (async () => {
+    const doc = P.doc, pageW = P.pageW, pageH = P.pageH, ink = P.book ? null : pdfInk();
+    job = P.book ? picturePage(P.book, num, pageW, pageH) : (async () => {
       const page = await doc.getPage(num);
       const vp1 = page.getViewport({ scale: 1 });
       const vp = page.getViewport({ scale: Math.min(pageW / vp1.width, pageH / vp1.height) });
@@ -747,6 +1428,7 @@ async function pdfOutline() {
   el.tocBtn.hidden = P.dests.length === 0;
 }
 async function pdfDestPage(dest) {
+  if (typeof dest === 'number') return dest;   // a picture book's page number
   if (typeof dest === 'string') dest = await P.doc.getDestination(dest);
   if (!Array.isArray(dest)) return null;
   return typeof dest[0] === 'number' ? dest[0] + 1 : (await P.doc.getPageIndex(dest[0])) + 1;
@@ -867,6 +1549,7 @@ function runSearch(dir) {
   el.hitinfo.textContent = `${hitAt + 1} of ${hits.length}${hits.length >= 2000 ? '+' : ''}`;
 }
 function openSearch() {
+  if (body.classList.contains('no-text')) return;
   el.searchRow.hidden = false; setChrome(true);
   el.search.focus(); el.search.select();
 }
@@ -884,7 +1567,11 @@ async function openFile(file) {
     await new Promise(r => setTimeout(r, 20));   // let "Opening…" paint before the heavy lifting
     const name = file.name.replace(/\.[^.]+$/, '');
     const head = String.fromCharCode(...new Uint8Array(buf, 0, Math.min(1024, buf.byteLength)));
-    if (head.includes('%PDF')) await openPdf(buf, name);
+    if (head.startsWith('PK\x03\x04')) {   // a zip: an .epub
+      const book = await loadEpub(buf);
+      if (book.kind === 'images') await openPictureBook(book, name); else await renderEpub(book, name);
+    }
+    else if (head.includes('%PDF')) await openPdf(buf, name);
     else await render(parseMobi(buf), name);
     el.searchRow.hidden = true;
   } catch (e) {
@@ -984,7 +1671,7 @@ function tap(x, target) {
   const a = target && target.closest && target.closest('#content a[href]');
   if (a) {
     const href = a.getAttribute('href');
-    if (href.startsWith('#fp')) { jumpToId(href.slice(1)); return; }
+    if (href.startsWith('#')) { jumpToId(href.slice(1)); return; }
     if (/^https?:/i.test(href)) return;   // web links open through the normal click
   }
   const f = x / el.stage.clientWidth;
@@ -1082,7 +1769,7 @@ el.bigger.onclick = () => resize(1);
 el.theme.onclick = () => {
   prefs.theme = THEMES[(THEMES.indexOf(prefs.theme) + 1) % THEMES.length];
   applyPrefs();
-  if (S.ready && S.mode === 'pdf') pdfRepaint();
+  if (S.ready && S.mode === 'pdf' && !P.book) pdfRepaint();
 };
 el.searchBtn.onclick = () => { if (el.searchRow.hidden) openSearch(); else closeSearch(); };
 el.searchDone.onclick = closeSearch;
@@ -1265,6 +1952,96 @@ if (location.hash.startsWith('#selftest-pdf=')) (async () => {
     out.nightKeptPage = shown()[0] === 3;
     await themeTo('sepia'); out.sepiaCorner = corner();
     await themeTo('paper'); out.paperAgainCorner = corner();
+    out.done = true;
+  } catch (e) { errors.push(String(e && e.stack || e)); }
+  report(out, errors);
+})();
+// #selftest-epub=<url>: opens the book and reports what it finds. Test books can mark elements with id="t-…" to have
+// their styling reported, and the word "zebra" is searched for.
+if (location.hash.startsWith('#selftest-epub=')) (async () => {
+  const errors = [];
+  addEventListener('error', e => errors.push(String(e.message)));
+  const settle = async () => { await sleep(350); await P.showing; await sleep(50); };
+  const shown = () => [...el.pdfview.children].map(p => p._num);
+  const out = {};
+  try {
+    const src = decodeURIComponent(location.hash.slice(15));
+    const buf = await new Promise((res, rej) => { const x = new XMLHttpRequest(); x.open('GET', src); x.responseType = 'arraybuffer'; x.onload = () => res(x.response); x.onerror = () => rej(new Error('could not load test EPUB')); x.send(); });
+    const file = new File([buf], src.split('/').pop());
+    let t0 = performance.now();
+    await openFile(file);
+    out.openMs = Math.round(performance.now() - t0);
+    out.openError = el.err.hidden ? null : el.err.textContent;
+    out.mode = S.mode; out.title = S.title; out.toc = [...el.toc.options].slice(1).map(o => o.text);
+    out.searchHidden = getComputedStyle(el.searchBtn).display === 'none';
+    if (!out.openError && S.mode === 'pdf') {
+      out.pages = P.n; out.cols = P.cols; out.spreads = S.spreads;
+      await settle();
+      const im = () => el.pdfview.querySelector('img');
+      out.firstShown = shown(); out.firstImg = im() && [im().naturalWidth, im().naturalHeight, im().offsetWidth, im().offsetHeight];
+      out.fitsStage = im() && im().offsetWidth <= el.stage.clientWidth && im().offsetHeight <= el.stage.clientHeight;
+      if (out.toc.length) { el.toc.value = 'o' + (out.toc.length - 1); el.toc.onchange(); await settle(); out.afterLastToc = shown(); }
+      const W = el.stage.clientWidth, y = el.stage.clientHeight / 2, T = el.pdfview;
+      go(1, false); await settle(); const p0 = shown()[0];
+      await drag([[W * 0.9, y]], T); await settle(); out.tapRightTurns = shown()[0] === p0 + P.cols;
+      await drag([[W * 0.8, y], [W * 0.6, y], [W * 0.4, y], [W * 0.2, y]], T); await settle(); out.swipeLeftTurns = shown()[0] === p0 + 2 * P.cols;
+      const r0 = el.pdfview.getBoundingClientRect();
+      await pinch(r0.left + r0.width / 2, r0.top + r0.height / 2, 40, 120, T); await settle();
+      out.pinchZoom = +P.zoom.toFixed(2); out.pinchImgW = im() && im().offsetWidth; out.pinchScrolls = el.pdfwrap.scrollWidth > el.pdfwrap.clientWidth;
+      el.smaller.onclick(); el.smaller.onclick(); el.smaller.onclick(); await settle(); out.zoomBack = P.zoom;
+      go(5, true); await settle(); const at = shown()[0];
+      await openFile(file); await settle(); out.reopenKeepsPage = shown()[0] === at;
+    } else if (!out.openError) {
+      const H = el.view.clientHeight, pitch = S.colW + S.gap;
+      out.pages = S.pages; out.cols = S.cols; out.colW = S.colW; out.pageH = H;
+      out.sections = el.content.querySelectorAll('.br-sec').length;
+      out.k = el.content.style.getPropertyValue('--k') || '1';
+      const firstWords = () => { const a = anchors[anchorAt(S.spread)]; return a ? (a.nodeType === 3 ? a.data : '[' + a.tagName.toLowerCase() + ']').trim().slice(0, 40) : ''; };
+      out.tocLand = [...el.toc.options].slice(1).map(o => { jumpToId(o.value); return [S.spread, firstWords()]; });
+      out.probes = {};
+      for (const e of el.content.querySelectorAll('[id^="bk-t-"]')) {
+        const cs = getComputedStyle(e), r = e.getBoundingClientRect();
+        out.probes[e.id.slice(5)] = { tag: e.tagName.toLowerCase(), fontStyle: cs.fontStyle, fontWeight: cs.fontWeight, caps: cs.fontVariantCaps, color: cs.color,
+          bg: cs.backgroundColor, position: cs.position, display: cs.display, align: cs.textAlign, family: cs.fontFamily.slice(0, 30), size: cs.fontSize,
+          indent: cs.textIndent, mt: cs.marginTop, w: Math.round(r.width), h: Math.round(r.height), href: e.getAttribute('href'), cls: e.className };
+      }
+      out.ink = getComputedStyle(el.content).color; out.fs = prefs.fs;
+      const imgs = [...el.content.querySelectorAll('img')];
+      out.imgs = imgs.length; out.imgsLoaded = imgs.filter(i => i.complete && i.naturalWidth > 0).length;
+      out.imgsTooBig = imgs.filter(i => i.offsetHeight > H + 1 || i.offsetWidth > S.colW + 1).length;
+      // nothing may stick out of its column, sideways or below
+      const cl = el.content.getBoundingClientRect().left, ct = el.content.getBoundingClientRect().top;
+      let wide = 0, deep = 0; out.wideEx = []; out.deepEx = [];
+      for (const e of el.content.querySelectorAll('*')) for (const r of e.getClientRects()) {
+        if (!r.width || !r.height) continue;
+        const x = r.left - cl, col = Math.floor((x + 1) / pitch);
+        if (r.right - cl > col * pitch + S.colW + 2) { wide++; if (out.wideEx.length < 4) out.wideEx.push(e.tagName + '.' + e.className + ' ' + Math.round(r.width)); }
+        if (r.bottom - ct > H + 2) { deep++; if (out.deepEx.length < 4) out.deepEx.push(e.tagName + '.' + e.className + ' ' + Math.round(r.bottom - ct)); }
+      }
+      out.wide = wide; out.deep = deep;
+      // following a link by tapping it
+      // (a link whose target is on another page)
+      const goes = a => { const t = document.getElementById(a.getAttribute('href').slice(1)); return t && spreadOf(targetOf(t)) !== spreadOf(a); };
+      const link = $('bk-t-link') || [...el.content.querySelectorAll('a[href^="#bk"]')].find(goes);
+      if (link) {
+        const target = targetOf(document.getElementById(link.getAttribute('href').slice(1)));
+        go(spreadOf(link), false); const lr = link.getClientRects()[0];
+        await drag([[lr.left + 3, lr.top + lr.height / 2]], link); out.linkJumps = S.spread === spreadOf(target) && S.spread !== spreadOf(link);
+      }
+      el.search.value = 'zebra'; runSearch(1); out.zebraHits = hits.length; out.zebraSpread = S.spread; clearHits(); el.search.value = '';
+      // a different text size keeps the same place; reopening the book goes back there
+      go(Math.floor(S.spreads / 2), true); const a = anchorAt(S.spread);
+      relayout(() => { prefs.fs += 5; applyPrefs(); }); out.biggerKeepsPlace = spreadOf(anchors[a]) === S.spread; out.pagesBigger = S.pages;
+      relayout(() => { prefs.fs -= 5; applyPrefs(); });
+      go(S.spread, true); const here = S.spread; t0 = performance.now();
+      await openFile(file); out.reopenMs = Math.round(performance.now() - t0); out.reopenKeepsPlace = S.spread === here;
+      // nothing from the book can run or reach the web
+      out.scripts = el.content.querySelectorAll('script, iframe, object, embed, form').length;
+      out.onAttrs = [...el.content.querySelectorAll('*')].filter(e => [...e.attributes].some(at => /^on/i.test(at.name))).length;
+      out.outside = [...el.content.querySelectorAll('[src], [href]')].map(e => e.getAttribute('src') || e.getAttribute('href'))
+        .filter(v => !/^(blob:|#|data:image\/)/.test(v) && !/^(https?|mailto):/.test(v)).slice(0, 5);
+      out.bookCssRules = el.bookcss.sheet ? el.bookcss.sheet.cssRules.length : -1;
+    }
     out.done = true;
   } catch (e) { errors.push(String(e && e.stack || e)); }
   report(out, errors);
